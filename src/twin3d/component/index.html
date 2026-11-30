@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>BioTwin AI — Anatomical 3D Viewer</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:#060B18;overflow:hidden;font-family:'Inter',system-ui,sans-serif;color:#E6F1FF;}
+
+  #viewport{position:absolute;inset:0;width:100%;height:100%;}
+
+  /* Loading overlay */
+  #loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;background:#060B18;z-index:50;transition:opacity .6s;}
+  #loading.hidden{opacity:0;pointer-events:none;}
+  .spinner{width:52px;height:52px;border:3px solid rgba(0,229,255,.18);
+    border-top-color:#00E5FF;border-radius:50%;animation:spin 1s linear infinite;margin-bottom:18px;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  #load-pct{font-size:.85rem;color:#00E5FF;letter-spacing:.08em;margin-top:6px;}
+
+  /* Mode & system panel (left) */
+  #left-panel{position:absolute;top:12px;left:12px;width:168px;z-index:20;display:flex;flex-direction:column;gap:8px;}
+  .panel-card{background:rgba(13,23,42,.82);border:1px solid rgba(0,229,255,.22);
+    border-radius:10px;padding:10px 12px;backdrop-filter:blur(10px);}
+  .panel-title{font-size:.7rem;font-weight:600;color:#00E5FF;letter-spacing:.1em;
+    text-transform:uppercase;margin-bottom:7px;}
+  .mode-btn{display:flex;align-items:center;gap:7px;width:100%;padding:6px 8px;
+    border-radius:7px;border:1px solid transparent;background:transparent;
+    color:#94A3B8;cursor:pointer;font-size:.8rem;font-family:inherit;text-align:left;
+    transition:all .2s;}
+  .mode-btn:hover{background:rgba(0,229,255,.08);color:#E6F1FF;}
+  .mode-btn.active{background:rgba(0,229,255,.16);border-color:rgba(0,229,255,.4);color:#00E5FF;}
+  .mode-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
+
+  /* System visibility checkboxes */
+  .sys-row{display:flex;align-items:center;gap:7px;padding:3px 0;cursor:pointer;font-size:.78rem;color:#94A3B8;transition:color .2s;}
+  .sys-row:hover{color:#E6F1FF;}
+  .sys-row input[type=checkbox]{accent-color:#00E5FF;width:13px;height:13px;cursor:pointer;}
+
+  /* Organ info panel (right) */
+  #right-panel{position:absolute;top:12px;right:12px;width:220px;z-index:20;}
+  #organ-card{background:rgba(13,23,42,.88);border:1px solid rgba(0,229,255,.28);
+    border-radius:12px;padding:14px 15px;backdrop-filter:blur(12px);
+    transition:border-color .3s;}
+  #organ-name{font-size:1.05rem;font-weight:700;color:#00E5FF;margin-bottom:5px;}
+  #organ-system{font-size:.7rem;text-transform:uppercase;letter-spacing:.09em;color:#2DD4BF;margin-bottom:9px;}
+  #organ-summary{font-size:.79rem;color:#CBD5E1;line-height:1.5;margin-bottom:9px;}
+  #organ-wellness{font-size:.75rem;color:#94A3B8;font-style:italic;padding-top:7px;
+    border-top:1px solid rgba(0,229,255,.12);}
+
+  /* Hover tooltip */
+  #tooltip{position:absolute;background:rgba(0,229,255,.13);border:1px solid rgba(0,229,255,.4);
+    border-radius:7px;padding:5px 10px;font-size:.78rem;color:#E6F1FF;
+    pointer-events:none;white-space:nowrap;z-index:30;display:none;}
+
+  /* Bottom controls */
+  #bottom-bar{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);
+    display:flex;gap:8px;z-index:20;align-items:center;}
+  .ctrl-btn{background:rgba(13,23,42,.82);border:1px solid rgba(0,229,255,.22);
+    border-radius:8px;color:#94A3B8;padding:6px 13px;font-size:.78rem;font-family:inherit;
+    cursor:pointer;transition:all .2s;backdrop-filter:blur(10px);}
+  .ctrl-btn:hover{background:rgba(0,229,255,.12);color:#E6F1FF;border-color:rgba(0,229,255,.5);}
+  .ctrl-btn.active{color:#00E5FF;border-color:rgba(0,229,255,.6);}
+
+  /* Disclaimer */
+  #disclaimer{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);
+    font-size:.68rem;color:rgba(100,116,139,.7);white-space:nowrap;z-index:20;}
+
+  /* Attribution badge */
+  #attribution{position:absolute;bottom:5px;right:12px;font-size:.62rem;
+    color:rgba(100,116,139,.55);z-index:20;}
+
+  /* Selection ring on organ card */
+  #organ-card.selected{border-color:rgba(0,229,255,.75);
+    box-shadow:0 0 18px rgba(0,229,255,.18);}
+
+  /* Opacity slider */
+  #opacity-wrap{display:flex;align-items:center;gap:6px;margin-top:4px;}
+  #opacity-wrap label{font-size:.7rem;color:#94A3B8;white-space:nowrap;}
+  #body-opacity{width:72px;accent-color:#00E5FF;}
+
+  /* No-WebGL fallback */
+  #no-webgl{display:none;position:absolute;inset:0;align-items:center;justify-content:center;
+    flex-direction:column;gap:12px;background:#060B18;z-index:60;}
+</style>
+</head>
+<body>
+
+<canvas id="viewport"></canvas>
+
+<!-- Loading -->
+<div id="loading">
+  <div class="spinner"></div>
+  <div style="font-size:.95rem;color:#E6F1FF;font-weight:600;">Loading Anatomy…</div>
+  <div id="load-pct">0%</div>
+</div>
+
+<!-- No WebGL -->
+<div id="no-webgl">
+  <div style="font-size:1.1rem;color:#00E5FF;">⚠ WebGL Unavailable</div>
+  <div style="font-size:.85rem;color:#94A3B8;text-align:center;max-width:260px;">
+    Your browser or device does not support WebGL. Please try Chrome, Firefox, or Edge on a desktop.
+  </div>
+</div>
+
+<!-- Left Panel -->
+<div id="left-panel">
+  <div class="panel-card">
+    <div class="panel-title">Render Mode</div>
+    <button class="mode-btn active" id="btn-realistic" onclick="setMode('realistic')">
+      <span class="mode-dot" style="background:#D4958A;"></span> Realistic
+    </button>
+    <button class="mode-btn" id="btn-xray" onclick="setMode('xray')">
+      <span class="mode-dot" style="background:#38BDF8;"></span> X-Ray
+    </button>
+    <button class="mode-btn" id="btn-holo" onclick="setMode('holographic')">
+      <span class="mode-dot" style="background:#00E5FF;"></span> Holographic
+    </button>
+  </div>
+
+  <div class="panel-card">
+    <div class="panel-title">Systems</div>
+    <label class="sys-row"><input type="checkbox" checked id="vis-organs" onchange="setVisGroup('organs',this.checked)"> Organs</label>
+    <label class="sys-row"><input type="checkbox" checked id="vis-skeleton" onchange="setVisGroup('skeleton',this.checked)"> Skeleton</label>
+    <label class="sys-row"><input type="checkbox" checked id="vis-muscles" onchange="setVisGroup('muscles',this.checked)"> Muscles</label>
+    <div id="opacity-wrap">
+      <label>Shell</label>
+      <input type="range" id="body-opacity" min="0" max="1" step="0.05" value="0.88"
+             oninput="setBodyOpacity(parseFloat(this.value))">
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <div class="panel-title">Animation</div>
+    <label class="sys-row"><input type="checkbox" checked id="anim-toggle" onchange="setAnimations(this.checked)"> Organ Motion</label>
+  </div>
+</div>
+
+<!-- Right Panel -->
+<div id="right-panel">
+  <div id="organ-card">
+    <div id="organ-name">Full Body View</div>
+    <div id="organ-system">Select an organ to inspect</div>
+    <div id="organ-summary">Click any organ mesh or use the selector buttons to inspect wellness categories and educational information.</div>
+    <div id="organ-wellness"></div>
+  </div>
+</div>
+
+<!-- Tooltip -->
+<div id="tooltip"></div>
+
+<!-- Bottom Controls -->
+<div id="bottom-bar">
+  <button class="ctrl-btn" onclick="setCameraPreset('front')">Front</button>
+  <button class="ctrl-btn" onclick="setCameraPreset('back')">Back</button>
+  <button class="ctrl-btn" onclick="setCameraPreset('side')">Side</button>
+  <button class="ctrl-btn" onclick="setCameraPreset('top')">Top</button>
+  <button class="ctrl-btn active" onclick="setCameraPreset('full_body')" id="btn-fullbody">Full Body</button>
+  <button class="ctrl-btn" onclick="resetSelection()">Reset</button>
+</div>
+
+<div id="disclaimer">Educational Visualization — Not a Medical Diagnostic Tool</div>
+<div id="attribution">Model: Z-Anatomy / NIH · CC BY-SA 4.0 / MIT</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/",
+    "@tweenjs/tween.js": "https://cdn.jsdelivr.net/npm/@tweenjs/tween.js@21.0.0/dist/tween.esm.js"
+  }
+}
+</script>
+<script>
+// ─── STREAMLIT COMPONENT HANDSHAKE ────────────────────────────────────────────
+// This MUST run synchronously (before any ES module loading) so the host
+// framework does not time out waiting for the component iframe.
+function _stSend(type, payload) {
+  window.parent.postMessage(
+    Object.assign({ isStreamlitMessage: true, type: type }, payload || {}),
+    '*'
+  );
+}
+// 1. Tell Streamlit the iframe is alive and ready to receive render messages.
+_stSend('streamlit:componentReady', { apiVersion: 1 });
+
+// 2. Tell Streamlit how tall we are (matches the height prop passed by Python).
+_stSend('streamlit:setFrameHeight', { height: 660 });
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import TWEEN from '@tweenjs/tween.js';
+
+// ─── ORGAN REGISTRY ──────────────────────────────────────────────────────────
+// body.glb is scaled 1.15x (height 0.00..1.94m, centered at X=0, Z=0).
+// Each organ GLB is auto-centered by its Box3 and uniformly scaled to targetMaxDim.
+const ORGAN_DATA = {
+  Brain:      { name:'Brain & Nervous System',   system:'Nervous',        color:0xD8A7A7, roughness:.38, metalness:.04,
+                summary:'Cognitive recovery, sleep architecture, and autonomic balance.', wellness:'Consistent 7-9h sleep, HRV & circadian regularity.', glbFile:'brain.glb',
+                position:[0, 1.79, 0.01], scale:[1, 1, 1], targetMaxDim:0.175, rotX:-Math.PI/2, animType:'none' },
+  Heart:      { name:'Heart & Cardiovascular',   system:'Cardiovascular', color:0x9E2A3B, roughness:.28, metalness:.08,
+                summary:'Lipid panel markers (Cholesterol, HDL, LDL) and resting HR.', wellness:'Aerobic Zone-2 conditioning, balanced dietary fats.', glbFile:'heart.glb',
+                position:[0.025, 1.38, 0.04], scale:[1, 1, 1], targetMaxDim:0.13, animType:'heartbeat' },
+  Lungs:      { name:'Lungs & Respiratory',      system:'Respiratory',    color:0xC97A7E, roughness:.45, metalness:.03,
+                summary:'Hemoglobin and oxygenation linked to cardiorespiratory fitness.', wellness:'Cardiorespiratory endurance and breathwork.', glbFile:'lungs.glb',
+                position:[0, 1.42, 0.0], scale:[1, 1, 1], targetMaxDim:0.28, animType:'breathing' },
+  Liver:      { name:'Liver & Lipid Metabolism', system:'Hepatic',        color:0x7A2E2B, roughness:.26, metalness:.05,
+                summary:'Hepatic enzymes (ALT, AST) and triglycerides for metabolic health.', wellness:'Whole-food nutrition, moderate alcohol, daily movement.', glbFile:'liver.glb',
+                position:[-0.055, 1.22, 0.035], scale:[1, 1, 1], targetMaxDim:0.21, animType:'none' },
+  Stomach:    { name:'Stomach & Glycemic Balance',system:'Digestive',     color:0xC87570, roughness:.36, metalness:.03,
+                summary:'Glucose trends mapped to meal timing and post-meal movement.', wellness:'Fiber-rich meals, post-meal walks, steady glycemic habits.', glbFile:'stomach.glb',
+                position:[0.055, 1.19, 0.035], scale:[1, 1, 1], targetMaxDim:0.16, animType:'none' },
+  Kidneys:    { name:'Kidneys & Renal System',   system:'Renal',          color:0x8B3238, roughness:.30, metalness:.04,
+                summary:'Creatinine and hydration logs supporting fluid balance.', wellness:'Steady daily hydration and balanced mineral intake.', glbFile:'kidney.glb',
+                position:[0, 1.13, -0.04], scale:[1, 1, 1], targetMaxDim:0.115, paired:true, pairOffsetX:0.075, animType:'none' },
+  Intestines: { name:'Intestines & Gut Health',  system:'Digestive',      color:0xD4958A, roughness:.40, metalness:.03,
+                summary:'Digestive transit, hydration, and fiber-supported wellness.', wellness:'Diverse plant fiber, fermented foods, consistent hydration.', glbFiles:['intestine_large.glb','intestine_small.glb'],
+                position:[0, 0.99, 0.025], scale:[1, 1, 1], targetMaxDim:0.31, animType:'peristalsis' },
+};
+
+// Systems inside body.glb
+const BODY_SYSTEM_TYPES = { skeleton:'bone', muscles:'muscle' };
+
+// ─── SCENE SETUP ─────────────────────────────────────────────────────────────
+let renderer, scene, camera, controls, clock;
+let pmremGenerator;
+let currentMode = 'realistic';
+let selectedOrganKey = null;
+let hoveredMesh = null;
+let organMeshGroups = {};   // key → THREE.Group
+let bodyMeshes = [];        // skeletal/muscle meshes from body.glb
+let bodyShell = null;       // placeholder transparent hull
+let animations = {};        // key → { mixers, update fn }
+let animationsEnabled = true;
+let bodyOpacity = 0.88;
+let visGroups = { organs:true, skeleton:true, muscles:true };
+
+function checkWebGL() {
+  try {
+    const c = document.createElement('canvas');
+    return !!(c.getContext('webgl') || c.getContext('experimental-webgl'));
+  } catch { return false; }
+}
+
+function initRenderer() {
+  if (!checkWebGL()) {
+    document.getElementById('no-webgl').style.display = 'flex';
+    document.getElementById('loading').classList.add('hidden');
+    return false;
+  }
+
+  const canvas = document.getElementById('viewport');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x060B18);
+  scene.fog = new THREE.FogExp2(0x060B18, 0.08);
+
+  clock = new THREE.Clock();
+
+  // Camera
+  camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 50);
+  camera.position.set(0, 1.0, 2.8);
+
+  // Environment PMREM (RoomEnvironment → cinematic studio)
+  pmremGenerator = new THREE.PMREMGenerator(renderer);
+  const env = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+  scene.environment = env.texture;
+
+  // Controls
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.minDistance = 0.4;
+  controls.maxDistance = 6;
+  controls.target.set(0, 0.95, 0);
+  controls.update();
+
+  // ── Lights ──────────────────────────────────────────────────────────────
+  const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+  scene.add(ambient);
+
+  const keyLight = new THREE.DirectionalLight(0xfff8f0, 2.8);
+  keyLight.position.set(1.5, 3, 2);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.camera.near = 0.1;
+  keyLight.shadow.camera.far = 12;
+  keyLight.shadow.camera.left = -1.5;
+  keyLight.shadow.camera.right = 1.5;
+  keyLight.shadow.camera.top = 2.5;
+  keyLight.shadow.camera.bottom = -0.5;
+  keyLight.shadow.bias = -0.0005;
+  scene.add(keyLight);
+
+  const fillLight = new THREE.DirectionalLight(0x88c8ff, 1.1);
+  fillLight.position.set(-2, 1.5, -1);
+  scene.add(fillLight);
+
+  const rimLight = new THREE.DirectionalLight(0x00e5ff, 0.6);
+  rimLight.position.set(0, 2, -3);
+  scene.add(rimLight);
+
+  const groundLight = new THREE.PointLight(0x2dd4bf, 0.5, 4);
+  groundLight.position.set(0, -0.3, 0);
+  scene.add(groundLight);
+
+  // ── Ground plane (subtle) ────────────────────────────────────────────────
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(1.4, 64),
+    new THREE.MeshStandardMaterial({ color: 0x0d172a, roughness: 0.9, metalness: 0, transparent: true, opacity: 0.55 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.02;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Grid ring
+  const gridHelper = new THREE.GridHelper(2.4, 24, 0x00e5ff, 0x0d172a);
+  gridHelper.position.y = -0.015;
+  gridHelper.material.opacity = 0.12;
+  gridHelper.material.transparent = true;
+  scene.add(gridHelper);
+
+  window.addEventListener('resize', onResize);
+  renderer.domElement.addEventListener('mousemove', onMouseMove);
+  renderer.domElement.addEventListener('click', onCanvasClick);
+  return true;
+}
+
+// ─── DRACO LOADER ───────────────────────────────────────────────────────────
+let gltfLoader;
+function getLoader() {
+  if (gltfLoader) return gltfLoader;
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/libs/draco/gltf/');
+  dracoLoader.preload();
+  gltfLoader = new GLTFLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
+  return gltfLoader;
+}
+
+// ─── ASSET BASE PATH ────────────────────────────────────────────────────────
+// When served by Streamlit's declare_component the HTML is at the component root,
+// so relative paths work for ./assets/
+const ASSET_BASE = './assets/';
+
+// ─── LOAD BODY.GLB (Z-Anatomy skeleton + muscles) ───────────────────────────
+let totalAssets = 0, loadedAssets = 0;
+
+function updateLoadPct() {
+  const pct = totalAssets > 0 ? Math.round((loadedAssets / totalAssets) * 100) : 0;
+  document.getElementById('load-pct').textContent = pct + '%';
+  if (loadedAssets >= totalAssets && totalAssets > 0) {
+    document.getElementById('loading').classList.add('hidden');
+    applyMode(currentMode, true);
+  }
+}
+
+async function loadBodyGLB() {
+  return new Promise((resolve) => {
+    getLoader().load(
+      ASSET_BASE + 'body.glb',
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((child) => {
+          if (!child.isMesh) return;
+          child.castShadow = true;
+          child.receiveShadow = true;
+          const extras = child.userData;
+          const type = extras.type || 'bone';
+          child.userData.systemType = type;
+          bodyMeshes.push(child);
+        });
+        // Scale body to fit viewer (body.glb runs 0–1.7 m tall)
+        root.scale.set(1.15, 1.15, 1.15);
+        root.position.set(0, -0.02, 0);
+        scene.add(root);
+        loadedAssets++;
+        updateLoadPct();
+        resolve(root);
+      },
+      (xhr) => {
+        const p = xhr.total > 0 ? Math.round((xhr.loaded / xhr.total) * 50) : 0;
+        document.getElementById('load-pct').textContent = `Loading body… ${p}%`;
+      },
+      (err) => { console.warn('body.glb failed:', err); loadedAssets++; updateLoadPct(); resolve(null); }
+    );
+  });
+}
+
+// ─── LOAD ORGAN GLBs ─────────────────────────────────────────────────────────
+function normalizeWrapperToOrigin(wrapper, targetMaxDim) {
+  wrapper.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(wrapper);
+  if (box.isEmpty()) return;
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const maxDim = Math.max(size.x, size.y, size.z);
+  const normScale = maxDim > 0 && targetMaxDim ? (targetMaxDim / maxDim) : 1.0;
+
+  // Center at (0,0,0) and normalize scale on a parent pivot
+  const pivot = new THREE.Group();
+  wrapper.position.sub(center);
+  pivot.add(wrapper);
+  pivot.scale.setScalar(normScale);
+  return pivot;
+}
+
+async function loadOrganGLBs() {
+  const organPromises = Object.entries(ORGAN_DATA).map(async ([key, data]) => {
+    const files = data.glbFiles || (data.glbFile ? [data.glbFile] : []);
+    if (!files.length) return;
+
+    const group = new THREE.Group();
+    group.name = `organ_${key}`;
+    group.userData.organKey = key;
+    group.position.set(...data.position);
+    group.scale.set(...data.scale);
+    organMeshGroups[key] = group;
+    scene.add(group);
+
+    const rawWrapper = new THREE.Group();
+    if (data.rotX) rawWrapper.rotation.x = data.rotX;
+
+    await Promise.all(files.map((file) => new Promise((resolve) => {
+      getLoader().load(
+        ASSET_BASE + 'organs/' + file,
+        (gltf) => {
+          const sub = gltf.scene;
+          sub.traverse((child) => {
+            if (!child.isMesh) return;
+            child.castShadow = true;
+            child.receiveShadow = true;
+            child.userData.organKey = key;
+            applyOrganMaterial(child, key, currentMode);
+          });
+          rawWrapper.add(sub);
+          loadedAssets++;
+          updateLoadPct();
+          resolve();
+        },
+        null,
+        (err) => { console.warn(`${file} load failed:`, err); loadedAssets++; updateLoadPct(); resolve(); }
+      );
+    })));
+
+    if (rawWrapper.children.length === 0) return;
+
+    const normalized = normalizeWrapperToOrigin(rawWrapper, data.targetMaxDim);
+    if (!normalized) return;
+
+    if (data.paired) {
+      // Left kidney (+X) and mirrored Right kidney (-X)
+      const offset = data.pairOffsetX || 0.075;
+      const leftSide = normalized;
+      leftSide.position.set(offset, 0, 0);
+      group.add(leftSide);
+
+      const rightSide = leftSide.clone();
+      rightSide.position.set(-offset, 0, 0);
+      rightSide.scale.x = -Math.abs(rightSide.scale.x);
+      rightSide.traverse((c) => {
+        if (c.isMesh) {
+          c.userData.organKey = key;
+          applyOrganMaterial(c, key, currentMode);
+        }
+      });
+      group.add(rightSide);
+    } else {
+      group.add(normalized);
+    }
+  });
+
+  await Promise.all(organPromises);
+}
+
+// ─── PBR MATERIAL HELPERS ───────────────────────────────────────────────────
+function makeOrganMaterial(key, mode) {
+  const d = ORGAN_DATA[key] || {};
+  const color = new THREE.Color(d.color || 0xd4958a);
+
+  if (mode === 'xray') {
+    return new THREE.MeshPhysicalMaterial({
+      color: color.clone().lerp(new THREE.Color(0x88eeff), 0.65),
+      roughness: 0.3, metalness: 0.0,
+      transparent: true, opacity: 0.42,
+      side: THREE.DoubleSide,
+      wireframe: false,
+    });
+  }
+
+  if (mode === 'holographic') {
+    return new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0x00e5ff),
+      emissive: new THREE.Color(0x00aacc),
+      emissiveIntensity: 0.55,
+      roughness: 0.1, metalness: 0.3,
+      transparent: true, opacity: 0.72,
+      wireframe: false,
+    });
+  }
+
+  // Realistic mode: PBR with subsurface approximation
+  return new THREE.MeshPhysicalMaterial({
+    color: color,
+    roughness: d.roughness ?? 0.42,
+    metalness: d.metalness ?? 0.04,
+    sheen: 0.18,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(0xffeeee),
+    transparent: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+function applyOrganMaterial(mesh, key, mode) {
+  mesh.material = makeOrganMaterial(key, mode);
+  mesh.material.needsUpdate = true;
+}
+
+function applyBodyMeshMaterial(mesh, mode) {
+  const type = mesh.userData.systemType || 'bone';
+  if (mode === 'xray') {
+    mesh.material = new THREE.MeshPhysicalMaterial({
+      color: type === 'bone' ? new THREE.Color(0xd8dac8) : new THREE.Color(0xc97a7e),
+      roughness: 0.5, metalness: 0.0,
+      transparent: true, opacity: 0.18,
+      side: THREE.DoubleSide,
+    });
+  } else if (mode === 'holographic') {
+    mesh.material = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0x00e5ff),
+      emissive: new THREE.Color(0x00aacc),
+      emissiveIntensity: 0.3,
+      roughness: 0.15, metalness: 0.3,
+      transparent: true, opacity: 0.28,
+      side: THREE.DoubleSide,
+    });
+  } else {
+    // Realistic
+    mesh.material = new THREE.MeshPhysicalMaterial({
+      color: type === 'bone' ? new THREE.Color(0xE2DAC8) : new THREE.Color(0xAA4040),
+      roughness: type === 'bone' ? 0.58 : 0.44,
+      metalness: 0.03,
+      transparent: true, opacity: bodyOpacity * (type === 'muscle' ? 0.6 : 0.85),
+      side: THREE.DoubleSide,
+    });
+  }
+  mesh.material.needsUpdate = true;
+  mesh.visible = type === 'bone' ? visGroups.skeleton : visGroups.muscles;
+}
+
+// ─── MODE TRANSITIONS ────────────────────────────────────────────────────────
+function applyMode(mode, immediate = false) {
+  currentMode = mode;
+  scene.background = new THREE.Color(mode === 'holographic' ? 0x020810 : 0x060B18);
+  scene.fog = new THREE.FogExp2(mode === 'holographic' ? 0x020810 : 0x060B18, 0.08);
+
+  bodyMeshes.forEach(m => applyBodyMeshMaterial(m, mode));
+  for (const [key, group] of Object.entries(organMeshGroups)) {
+    group.traverse(child => {
+      if (child.isMesh) applyOrganMaterial(child, key, mode);
+    });
+  }
+
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`btn-${mode === 'holographic' ? 'holo' : mode}`)?.classList.add('active');
+}
+
+// ─── ORGAN SELECTION & HIGHLIGHT ─────────────────────────────────────────────
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+
+function getClickableObjects() {
+  const objs = [];
+  for (const group of Object.values(organMeshGroups)) {
+    group.traverse(c => { if (c.isMesh) objs.push(c); });
+  }
+  return objs;
+}
+
+function highlightOrgan(key, highlight) {
+  const group = organMeshGroups[key];
+  if (!group) return;
+  group.traverse(c => {
+    if (!c.isMesh) return;
+    if (highlight) {
+      c.material = c.material.clone();
+      c.material.emissive = new THREE.Color(currentMode === 'holographic' ? 0x00ffff : 0x00e5ff);
+      c.material.emissiveIntensity = currentMode === 'holographic' ? 0.6 : 0.3;
+    } else {
+      applyOrganMaterial(c, key, currentMode);
+    }
+    c.material.needsUpdate = true;
+  });
+}
+
+function selectOrgan(key, silent = false) {
+  if (selectedOrganKey && selectedOrganKey !== key) {
+    highlightOrgan(selectedOrganKey, false);
+  }
+  selectedOrganKey = key;
+  if (key) {
+    highlightOrgan(key, true);
+    updateInfoPanel(key);
+    flyToOrgan(key);
+    document.getElementById('organ-card').classList.add('selected');
+  } else {
+    updateInfoPanel(null);
+    document.getElementById('organ-card').classList.remove('selected');
+  }
+
+  // Notify Streamlit host only on user-initiated clicks
+  if (!silent) {
+    sendToStreamlit({ type: 'organ_selected', organ: key || null });
+  }
+}
+
+function resetSelection() {
+  if (selectedOrganKey) highlightOrgan(selectedOrganKey, false);
+  selectedOrganKey = null;
+  updateInfoPanel(null);
+  document.getElementById('organ-card').classList.remove('selected');
+  setCameraPreset('full_body');
+  sendToStreamlit({ type: 'organ_selected', organ: null });
+}
+
+// ─── INFO PANEL ──────────────────────────────────────────────────────────────
+function updateInfoPanel(key) {
+  const d = key ? ORGAN_DATA[key] : null;
+  document.getElementById('organ-name').textContent = d ? d.name : 'Full Body View';
+  document.getElementById('organ-system').textContent = d ? d.system + ' System' : 'Select an organ to inspect';
+  document.getElementById('organ-summary').textContent = d ? d.summary : 'Click any organ mesh or use selector buttons below to inspect wellness categories and educational information.';
+  document.getElementById('organ-wellness').textContent = d ? '🌱 ' + d.wellness : '';
+}
+
+// ─── CAMERA TRANSITIONS (TWEEN) ──────────────────────────────────────────────
+const CAMERA_PRESETS = {
+  full_body: { pos:[0, 1.0, 2.8], target:[0, 0.95, 0] },
+  front:     { pos:[0, 1.0, 2.6], target:[0, 0.95, 0] },
+  back:      { pos:[0, 1.0,-2.6], target:[0, 0.95, 0] },
+  side:      { pos:[2.4, 1.0, 0], target:[0, 0.95, 0] },
+  top:       { pos:[0, 3.2, 0.1], target:[0, 0.95, 0] },
+};
+
+const ORGAN_CAMERA_OFFSETS = {
+  Brain:     { pos:[0, 1.84, 0.85],    target:[0, 1.79, 0.01] },
+  Heart:     { pos:[0.25, 1.44, 0.90], target:[0.025, 1.38, 0.04] },
+  Lungs:     { pos:[0, 1.46, 1.10],    target:[0, 1.42, 0.0] },
+  Liver:     { pos:[-0.30, 1.26, 0.95],target:[-0.055, 1.22, 0.035] },
+  Stomach:   { pos:[0.25, 1.24, 0.95], target:[0.055, 1.19, 0.035] },
+  Kidneys:   { pos:[0, 1.18, -1.00],   target:[0, 1.13, -0.04] },
+  Intestines:{ pos:[0, 1.04, 1.05],    target:[0, 0.99, 0.025] },
+};
+
+function animateCameraTo(targetPos, targetLookAt, duration = 900) {
+  const fromPos = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
+  const fromTarget = { x: controls.target.x, y: controls.target.y, z: controls.target.z };
+  const toPos = { x: targetPos[0], y: targetPos[1], z: targetPos[2] };
+  const toTarget = { x: targetLookAt[0], y: targetLookAt[1], z: targetLookAt[2] };
+
+  new TWEEN.Tween(fromPos).to(toPos, duration).easing(TWEEN.Easing.Cubic.Out)
+    .onUpdate(v => camera.position.set(v.x, v.y, v.z)).start();
+  new TWEEN.Tween(fromTarget).to(toTarget, duration).easing(TWEEN.Easing.Cubic.Out)
+    .onUpdate(v => { controls.target.set(v.x, v.y, v.z); controls.update(); }).start();
+}
+
+function setCameraPreset(preset) {
+  const p = CAMERA_PRESETS[preset] || CAMERA_PRESETS.full_body;
+  animateCameraTo(p.pos, p.target);
+}
+
+function flyToOrgan(key) {
+  const offset = ORGAN_CAMERA_OFFSETS[key];
+  if (offset) {
+    animateCameraTo(offset.pos, offset.target);
+  }
+}
+
+// ─── ORGAN ANIMATIONS ────────────────────────────────────────────────────────
+let heartPhase = 0, breathPhase = 0, perisPhase = 0;
+
+function updateOrganAnimations(dt) {
+  if (!animationsEnabled) return;
+
+  // Heartbeat (cardiac contraction rhythm ~72 bpm = 1.2 Hz)
+  heartPhase += dt * 1.2 * Math.PI * 2;
+  const heartBeat = 1.0 + 0.055 * Math.abs(Math.sin(heartPhase)) * Math.exp(-2 * ((heartPhase % (Math.PI * 2)) / (Math.PI * 2)));
+  const heartGroup = organMeshGroups['Heart'];
+  if (heartGroup) {
+    heartGroup.scale.set(
+      ORGAN_DATA.Heart.scale[0] * heartBeat,
+      ORGAN_DATA.Heart.scale[1] * heartBeat,
+      ORGAN_DATA.Heart.scale[2] * heartBeat
+    );
+  }
+
+  // Breathing (0.25 Hz ~ 15 breaths/min)
+  breathPhase += dt * 0.25 * Math.PI * 2;
+  const breathScale = 1.0 + 0.035 * Math.sin(breathPhase);
+  const lungsGroup = organMeshGroups['Lungs'];
+  if (lungsGroup) {
+    lungsGroup.scale.set(
+      ORGAN_DATA.Lungs.scale[0] * breathScale,
+      ORGAN_DATA.Lungs.scale[1] * (1.0 + 0.02 * Math.sin(breathPhase)),
+      ORGAN_DATA.Lungs.scale[2] * breathScale
+    );
+  }
+
+  // Peristalsis (subtle intestine undulation)
+  perisPhase += dt * 0.4 * Math.PI * 2;
+  const intGroup = organMeshGroups['Intestines'];
+  if (intGroup) {
+    intGroup.position.y = ORGAN_DATA.Intestines.position[1] + 0.003 * Math.sin(perisPhase);
+  }
+}
+
+// ─── MOUSE INTERACTION ───────────────────────────────────────────────────────
+function getMouseNDC(event) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  return new THREE.Vector2(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1
+  );
+}
+
+let lastHoveredKey = null;
+function onMouseMove(event) {
+  mouse.copy(getMouseNDC(event));
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(getClickableObjects(), true);
+  const tooltip = document.getElementById('tooltip');
+  if (hits.length > 0) {
+    const key = hits[0].object.userData.organKey;
+    if (key && key !== lastHoveredKey) {
+      if (lastHoveredKey && lastHoveredKey !== selectedOrganKey) highlightOrgan(lastHoveredKey, false);
+      if (key !== selectedOrganKey) highlightOrgan(key, true);
+      lastHoveredKey = key;
+    }
+    const d = ORGAN_DATA[key];
+    if (d) {
+      tooltip.textContent = d.name;
+      tooltip.style.display = 'block';
+      tooltip.style.left = (event.clientX + 14) + 'px';
+      tooltip.style.top = (event.clientY - 10) + 'px';
+    }
+    renderer.domElement.style.cursor = 'pointer';
+  } else {
+    if (lastHoveredKey && lastHoveredKey !== selectedOrganKey) {
+      highlightOrgan(lastHoveredKey, false);
+    }
+    lastHoveredKey = null;
+    tooltip.style.display = 'none';
+    renderer.domElement.style.cursor = 'default';
+  }
+}
+
+function onCanvasClick(event) {
+  mouse.copy(getMouseNDC(event));
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(getClickableObjects(), true);
+  if (hits.length > 0) {
+    const key = hits[0].object.userData.organKey;
+    if (key) {
+      if (key === selectedOrganKey) { resetSelection(); return; }
+      selectOrgan(key);
+    }
+  }
+}
+
+// ─── VISIBILITY & OPACITY CONTROLS ──────────────────────────────────────────
+function setVisGroup(group, visible) {
+  visGroups[group] = visible;
+  if (group === 'organs') {
+    for (const g of Object.values(organMeshGroups)) g.visible = visible;
+  } else {
+    bodyMeshes.forEach(m => {
+      const type = m.userData.systemType;
+      if ((group === 'skeleton' && type === 'bone') || (group === 'muscles' && type === 'muscle')) {
+        m.visible = visible;
+      }
+    });
+  }
+}
+
+function setBodyOpacity(val) {
+  bodyOpacity = val;
+  bodyMeshes.forEach(m => {
+    if (m.material && m.material.transparent) m.material.opacity = val * (m.userData.systemType === 'muscle' ? 0.6 : 0.85);
+  });
+}
+
+function setAnimations(enabled) {
+  animationsEnabled = enabled;
+  if (!enabled) {
+    // Reset organ scales
+    for (const [key, data] of Object.entries(ORGAN_DATA)) {
+      const g = organMeshGroups[key];
+      if (g) g.scale.set(...data.scale);
+    }
+    if (organMeshGroups['Intestines']) organMeshGroups['Intestines'].position.y = ORGAN_DATA.Intestines.position[1];
+  }
+}
+
+// ─── STREAMLIT COMMUNICATION ─────────────────────────────────────────────────
+function sendToStreamlit(data) {
+  // Send a component value back to Python (the return value of the component call)
+  window.parent.postMessage(
+    { isStreamlitMessage: true, type: 'streamlit:setComponentValue', value: data },
+    '*'
+  );
+}
+
+function setFrameHeight(h) {
+  window.parent.postMessage(
+    { isStreamlitMessage: true, type: 'streamlit:setFrameHeight', height: h },
+    '*'
+  );
+}
+
+let lastCameraPreset = 'full_body';
+
+// Receive props from Streamlit
+window.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'streamlit:render') return;
+  const args = event.data.args || {};
+
+  // Update frame height from Python prop
+  if (args.height) setFrameHeight(args.height);
+
+  if (args.view_mode && args.view_mode !== currentMode) {
+    applyMode(args.view_mode);
+  }
+  if (args.selected_organ && args.selected_organ !== selectedOrganKey) {
+    selectOrgan(args.selected_organ, true);
+  }
+  if (args.camera_preset && args.camera_preset !== lastCameraPreset) {
+    lastCameraPreset = args.camera_preset;
+    setCameraPreset(args.camera_preset);
+  }
+  if (args.body_opacity !== undefined) {
+    document.getElementById('body-opacity').value = args.body_opacity;
+    setBodyOpacity(args.body_opacity);
+  }
+  if (args.animate_organs !== undefined) {
+    animationsEnabled = args.animate_organs;
+    document.getElementById('anim-toggle').checked = args.animate_organs;
+  }
+  if (args.visibility) {
+    for (const [k, v] of Object.entries(args.visibility)) {
+      const mapKey = k.toLowerCase() === 'skin' ? null : k.toLowerCase();
+      if (mapKey === 'skeleton' || mapKey === 'muscles') setVisGroup(mapKey, v);
+      else if (mapKey === 'organs') setVisGroup('organs', v);
+    }
+  }
+});
+
+// Global functions called by button onclick handlers
+window.setMode = (m) => applyMode(m);
+window.setCameraPreset = setCameraPreset;
+window.setVisGroup = setVisGroup;
+window.setBodyOpacity = setBodyOpacity;
+window.setAnimations = setAnimations;
+window.resetSelection = resetSelection;
+
+// ─── RENDER LOOP ─────────────────────────────────────────────────────────────
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  TWEEN.update();
+  controls.update();
+  updateOrganAnimations(dt);
+  renderer.render(scene, camera);
+}
+
+// ─── INIT ────────────────────────────────────────────────────────────────────
+function hideLoadingOverlay() {
+  const el = document.getElementById('loading');
+  if (el && !el.classList.contains('hidden')) {
+    el.classList.add('hidden');
+  }
+}
+
+async function init() {
+  if (!initRenderer()) return;
+
+  totalAssets = 1 + Object.values(ORGAN_DATA).reduce((n, d) => n + (d.glbFiles ? d.glbFiles.length : d.glbFile ? 1 : 0), 0);
+
+  // Start render loop immediately so the canvas is live while models stream in
+  updateInfoPanel(null);
+  animate();
+
+  // Safety timeout: never leave the user stuck on a loading spinner
+  const safetyTimer = setTimeout(() => {
+    hideLoadingOverlay();
+    applyMode(currentMode, true);
+  }, 8000);
+
+  // Load body first so silhouette appears quickly, then stream organs in parallel
+  const bodyPromise = loadBodyGLB().then(() => {
+    applyMode(currentMode, true);
+    hideLoadingOverlay();
+  });
+  const organsPromise = loadOrganGLBs();
+
+  await Promise.all([bodyPromise, organsPromise]);
+  clearTimeout(safetyTimer);
+  hideLoadingOverlay();
+  applyMode(currentMode, true);
+
+  // Update frame height now that the viewport is fully ready
+  setFrameHeight(document.body.scrollHeight || 660);
+}
+
+init();
+</script>
+</body>
+</html>
